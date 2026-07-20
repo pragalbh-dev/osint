@@ -109,10 +109,12 @@ def test_every_plotted_node_sits_on_a_coordinate_it_can_account_for(scenario: An
         )
 
 
-# The exact ids the corpus mints: a Karachi Army AD centre, and a bare relationship-claim endpoint whose
-# only locational signal is the "central Punjab" recited in its own descriptive name (P3.4b / residual #19).
+# The exact ids the corpus mints: a Karachi Army AD centre, a bare relationship-claim endpoint whose only
+# locational signal is the "central Punjab" recited in its own descriptive name (P3.4b / residual #19),
+# and the Sargodha city node — a PAF-airbase city that sits INSIDE the central-Punjab envelope.
 _KARACHI_SITE = "ent:basing_site:Army Air Defence Centre, Karachi"
 _PUNJAB_COMPOUND = "ent:basing_site:fenced compound near a PAF airbase in central Punjab"
+_SARGODHA_SITE = "ent:basing_site:Sargodha"
 
 
 def test_a_karachi_site_and_a_punjab_compound_are_vetoed_apart(view: Any) -> None:
@@ -120,13 +122,28 @@ def test_a_karachi_site_and_a_punjab_compound_are_vetoed_apart(view: Any) -> Non
     location attrs — but its NAME recites "central Punjab". The second, substring-only place pass binds it
     to the Punjab province envelope, and the gazetteer's ``distinct_from`` (Punjab ≠ Karachi) then fires by
     itself: the pair must never be offered as an identity merge, and must be drawn keep-separate instead —
-    which is the very "Karachi node in Punjab" teleport this file exists to prevent.
+    which is the very "Karachi node in Punjab" teleport this file exists to prevent. Karachi is ~900 km
+    from the Punjab centroid — outside the ±150 km envelope — so this veto is geographically SOUND (T6).
     """
     pair = frozenset({_KARACHI_SITE, _PUNJAB_COMPOUND})
     same_as = {frozenset({e.source, e.target}) for e in view.edges if e.type == "same-as"}
     distinct = {frozenset({e.source, e.target}) for e in view.edges if e.type == "distinct-from"}
     assert pair not in same_as, "the Karachi site ↔ Punjab compound merge card was not suppressed"
     assert pair in distinct, "the Karachi site ↔ Punjab compound pair is not drawn keep-separate"
+
+
+def test_a_sargodha_site_and_a_punjab_compound_stay_an_open_merge_question(view: Any) -> None:
+    """T6 (the corrected intent): Sargodha is a city hosting a major PAF airbase ~104 km from the Punjab
+    centroid — INSIDE the province's ±150 km envelope — so "a compound in central Punjab" is location-
+    compatible with "a site at Sargodha". Unlike Karachi, this pair must NOT be hard-vetoed apart: the
+    ``distinct_from`` between the province and the city is a place-NODE identity fact, not a location
+    impossibility, so the pair is offered to the analyst as a merge card, not drawn keep-separate.
+    """
+    pair = frozenset({_SARGODHA_SITE, _PUNJAB_COMPOUND})
+    same_as = {frozenset({e.source, e.target}) for e in view.edges if e.type == "same-as"}
+    distinct = {frozenset({e.source, e.target}) for e in view.edges if e.type == "distinct-from"}
+    assert pair in same_as, "the Sargodha site ↔ Punjab compound merge card was not restored"
+    assert pair not in distinct, "the Sargodha site ↔ Punjab compound pair is still drawn keep-separate"
 
 
 def test_the_invariant_holds_after_the_live_ingest_too(scenario: Any) -> None:

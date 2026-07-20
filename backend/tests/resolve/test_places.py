@@ -6,10 +6,16 @@ from typing import Any
 
 from chanakya.resolve import resolve
 from chanakya.resolve.entities import build as build_entity_graph
-from chanakya.resolve.places import resolve_place, substring_place_matches
+from chanakya.resolve.places import (
+    place_colocated_distinct_pairs,
+    place_distinct_pairs,
+    place_matches,
+    resolve_place,
+    substring_place_matches,
+)
 from chanakya.resolve.rconfig import ResolveConfig
 from chanakya.schemas import PlaceEntry
-from tests.resolve._helpers import entity, mk_config
+from tests.resolve._helpers import entity, mk_config, triple
 
 # The C policy (config/resolution.yaml): a basing site snaps to a pad or a site, never a terminal.
 SITE_CLASSES = {"basing_site": ["pad", "site"]}
@@ -562,3 +568,101 @@ def test_substring_binding_is_off_unless_the_policy_is_enabled() -> None:
         [entity("ep", "basing_site", "fenced compound near a PAF airbase in central Punjab")]
     )
     assert substring_place_matches(graph, cfg, {"ep"}) == {}
+
+
+# ── T6: a ``distinct_from`` fires as a hard veto only on geographic INCOMPATIBILITY ─────────────────
+#
+# ``distinct_from`` conflates two statements: (1) the place NODES are not one place (Punjab province ≠
+# Sargodha city — always true), and (2) an entity anchored at one cannot be the entity at the other. (2)
+# is false when one anchor CONTAINS the other: Sargodha (a city hosting a major PAF airbase in central
+# Punjab) sits ~104 km from the Punjab centroid, INSIDE the province's ±150 km envelope, so "a compound
+# in central Punjab" is location-compatible with "a site at Sargodha" — the veto must stand down and the
+# pair must reach the analyst as a merge card. Karachi (~894 km away, in Sindh) is outside the envelope,
+# so that veto is geographically sound and stays. The envelope radius is the gazetteer's own
+# per-precision-class ``proximity_radius_m`` — no number is invented for this.
+
+# Sargodha the CITY (not PAF Base Mushaf): a point ~104 km from the Punjab centroid, well inside the
+# province envelope. Punjab declares the area non-identities (one side is enough; the pair is symmetric).
+SARGODHA = PlaceEntry(
+    place_id="pl_sargodha", canonical_name="Sargodha", kind="city", precision_class="city",
+    canonical_dd=(32.0836, 72.6711), aliases=["near Sargodha", "Sargodha, Punjab"],
+)
+PUNJAB_DISTINCT = PlaceEntry(
+    place_id="pl_punjab_pk", canonical_name="Punjab province, Pakistan", kind="province",
+    precision_class="province", canonical_dd=(31.1471, 72.7097),
+    aliases=["Punjab", "central Punjab", "Punjab Province, Pakistan"],
+    distinct_from=["pl_sargodha", "pl_karachi_metro"],
+)
+
+
+def test_contained_within_distinct_from_is_a_keep_separate_not_a_hard_veto() -> None:
+    """(a) One anchor inside the other's envelope ⇒ the pair is NOT a hard merge veto (meaning (2) stands
+    down) but IS still a drawn keep-separate pair (meaning (1): the two gazetteer nodes are distinct)."""
+    cfg = ResolveConfig.from_bundle(
+        _area_bundle([PUNJAB_DISTINCT, SARGODHA], place_identity_precision_classes=POINT_IDENTITY)
+    )
+    graph = build_entity_graph([
+        _stated("site_punjab", "fenced compound near a PAF airbase", "central Punjab"),
+        entity("site_sargodha", "basing_site", "Sargodha", coordinates=[32.0836, 72.6711]),
+    ])
+    place_of = place_matches(graph, cfg)
+    assert place_of["site_punjab"].place_id == "pl_punjab_pk"      # the province envelope
+    assert place_of["site_sargodha"].place_id == "pl_sargodha"     # the city inside it
+    pair = frozenset({"site_punjab", "site_sargodha"})
+    assert pair not in place_distinct_pairs(graph, cfg, place_of)          # NOT a merge veto …
+    assert pair in place_colocated_distinct_pairs(graph, cfg, place_of)    # … but still keep-separate
+
+
+def test_contained_within_pair_can_surface_as_an_analyst_card() -> None:
+    """(a) end-to-end: with the veto stood down, a source that asserts the identity puts the pair in the
+    analyst QUEUE (raise-only — never an auto-merge). On the unpatched hard veto that same claim is
+    dropped and no card is ever offered."""
+    part = resolve([
+        _stated("site_punjab", "fenced compound near a PAF airbase", "central Punjab"),
+        entity("site_sargodha", "basing_site", "Sargodha", coordinates=[32.0836, 72.6711]),
+        triple("site_punjab", "same-as", "site_sargodha", source="src-t"),
+    ], _area_bundle([PUNJAB_DISTINCT, SARGODHA], place_identity_precision_classes=POINT_IDENTITY))
+    pair = frozenset({"site_punjab", "site_sargodha"})
+    assert pair in {frozenset(p) for p in part.candidates}     # the card the analyst adjudicates
+    assert pair not in {frozenset(p) for p in part.same_as}    # raise-only: never an auto-merge
+
+
+def test_disjoint_distinct_from_still_hard_vetoes() -> None:
+    """(b) Anchors that EXCLUDE each other (Punjab centroid ~894 km from Karachi, outside the envelope)
+    are a genuine location impossibility — the hard veto stands, and the pair is not a keep-separate-only."""
+    cfg = ResolveConfig.from_bundle(
+        _area_bundle([PUNJAB_DISTINCT, KARACHI_METRO], place_identity_precision_classes=POINT_IDENTITY)
+    )
+    graph = build_entity_graph([
+        _stated("site_punjab", "fenced compound near a PAF airbase", "central Punjab"),
+        _stated("site_karachi", "Army Air Defence Centre", "Karachi", alias="Karachi"),
+    ])
+    place_of = place_matches(graph, cfg)
+    assert place_of["site_karachi"].place_id == "pl_karachi_metro"
+    pair = frozenset({"site_punjab", "site_karachi"})
+    assert pair in place_distinct_pairs(graph, cfg, place_of)              # ~894 km ⇒ a real veto
+    assert pair not in place_colocated_distinct_pairs(graph, cfg, place_of)
+
+
+def test_place_node_non_fusion_survives_the_relaxed_veto() -> None:
+    """(c) Meaning (1): the province node and a city inside it must never MERGE as entities, even though
+    the location veto between them has (correctly) stood down. They score far below the merge band, stay
+    two nodes, and remain drawn keep-separate — and this is NOT reached through the relaxed hard veto."""
+    bundle = _area_bundle([PUNJAB_DISTINCT, SARGODHA], place_identity_precision_classes=POINT_IDENTITY)
+    claims = [
+        entity("site_punjab", "basing_site", "Punjab", coordinates=[31.1471, 72.7097]),
+        entity("site_sargodha", "basing_site", "Sargodha", coordinates=[32.0836, 72.6711]),
+    ]
+    part = resolve(claims, bundle)
+    pair = frozenset({"site_punjab", "site_sargodha"})
+    assert part.same_as == []                                              # never fused …
+    assert part.entity_canonical.get("site_punjab", "site_punjab") == "site_punjab"
+    assert pair in {frozenset(p) for p in part.distinct_from}              # … still drawn keep-separate
+
+    # …and the non-fusion does NOT route through the check that was relaxed: the pair is a colocated
+    # keep-separate, not a hard veto (this is what would regress if meaning (1) leaned on the veto).
+    cfg = ResolveConfig.from_bundle(bundle)
+    graph = build_entity_graph(claims)
+    place_of = place_matches(graph, cfg)
+    assert pair not in place_distinct_pairs(graph, cfg, place_of)
+    assert pair in place_colocated_distinct_pairs(graph, cfg, place_of)

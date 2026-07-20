@@ -141,6 +141,19 @@ def resolve(
     result = resolve_entities(graph, cfg, alias_idx, veto, raise_only, coref_authoritative)
     result.candidates.extend(ambiguous)  # an endpoint with >1 irreconcilable match is adjudicated, never guessed
     places.augment(result, graph, cfg, alias_idx, veto, place_of)  # reuses the same bands + veto
+
+    # T6 — a declared-``distinct_from`` pair whose anchors are in a CONTAINMENT relationship (Sargodha
+    # sits inside the Punjab province envelope) is not a location impossibility, so it never entered the
+    # hard veto above and was free to score into the analyst's queue (the compound ↔ Sargodha card). But
+    # the two GAZETTEER NODES are still distinct places (Punjab province ≠ Sargodha city), so keep drawing
+    # the keep-separate edge for every such pair the resolver did *not* promote to a candidate — meaning
+    # (1) [place-node identity] survives while meaning (2) [location veto] correctly stands down. The one
+    # pair that became a card is left as that card, never redrawn distinct-from.
+    carded = {frozenset(pair) for pair in result.candidates}
+    for pair in places.place_colocated_distinct_pairs(graph, cfg, place_of):
+        if pair not in carded:
+            result.distinct_from.append(as_pair(pair))
+
     finalise(result, graph, cfg, veto, alias_idx)  # reconcile all merges into one flat, veto-guarded map
 
     return _to_partition(claims, result, mention, minted, place_of, lane, graph)

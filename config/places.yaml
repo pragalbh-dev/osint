@@ -234,13 +234,19 @@ places:
 # nodes. Once both sides resolve to an anchor, accepting it redraws a Karachi site in Punjab — the map
 # lying about where something is, which is worse than the map omitting it.
 #
-# `distinct_from` is a HARD veto (resolve/places.place_distinct_pairs), applied before banding, so
-# these four mutually-exclusive area anchors can never be fused into each other by any score. The
-# statements are simply true — a province is not another province, and a city is not the province it
-# sits in — and they are curated here rather than inferred, so an analyst can see and revise them.
-# The GENERAL rule (any two entities whose own stated coordinates are implausibly far apart cannot be
-# one entity) belongs in the resolver as a geographic compatibility veto, not in this table; these
-# rows cover the specific non-identities this corpus actually proposes.
+# `distinct_from` states two things a single flag once conflated: (1) these are different PLACE NODES —
+# a province is not another province, a city is not the province it sits in — always true, and the reason
+# two mentions of these anchors are always drawn keep-separate; and (2) an entity anchored at one cannot
+# be the entity anchored at the other. (2) is only a HARD merge veto when the anchors are geographically
+# INCOMPATIBLE, so as of T6 `resolve/places.place_distinct_pairs` is CONTAINMENT-AWARE (applied before
+# banding): it fires only when neither anchor's point lies inside the other's precision envelope. Karachi
+# ~900 km from the Punjab centroid is disjoint → a real veto; Sargodha ~104 km, a PAF-airbase city inside
+# the province's ±150 km envelope, is location-COMPATIBLE with "somewhere in central Punjab" → the veto
+# stands down and the pair reaches the analyst as a merge card, while the two nodes stay drawn keep-
+# separate (meaning (1)). Radii are this table's own `proximity_radius_m`, so the rule needs no new number.
+# These curated rows cover the specific non-identities this corpus proposes; the GENERAL rule (two
+# entities whose OWN stated coordinates are implausibly far apart cannot be one entity) lives in the
+# resolver as `scoring.geo_conflict_km`, not in this table.
 
 # Proximity thresholds for coordinate->place resolution (analyst-tunable), by precision_class.
 # A parsed coordinate within radius_m of a canonical_dd auto-resolves; 1x-3x -> HITL; beyond -> new place.

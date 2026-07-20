@@ -38,6 +38,7 @@ __all__ = [
     "augment",
     "location_attr",
     "parse_coords",
+    "place_colocated_distinct_pairs",
     "place_distinct_pairs",
     "place_matches",
     "resolve_place",
@@ -424,25 +425,97 @@ def substring_place_matches(
     return out
 
 
-def place_distinct_pairs(
-    graph: EntityGraph, cfg: ResolveConfig, place_of: dict[str, PlaceMatch] | None = None
-) -> set[frozenset[str]]:
-    """Entity pairs whose gazetteer places are mutually ``distinct_from`` → a **hard veto**.
+def _anchors_geographically_incompatible(
+    place_a: str | None, place_b: str | None, cfg: ResolveConfig
+) -> bool:
+    """Do two mutually-``distinct_from`` anchors also EXCLUDE each other geographically? (T6.)
 
-    Computed BEFORE ``resolve_entities`` so the Karachi-Port ≠ Port-Qasim trap vetoes an *entity*-level
-    merge too (two ports that share a shipping neighbourhood must still never fuse), not merely surface
-    as an edge afterwards. Folded into the veto set, so it also blocks transitive fusion in ``finalise``.
+    ``distinct_from`` conflates two statements that are not the same claim. **(1) Place-node identity** —
+    the Punjab *province* node and the Sargodha *city* node are not one place: always true, and untouched
+    by this function. **(2) Location incompatibility** — an entity anchored at one cannot be the entity
+    anchored at the other. (2) only holds when the anchors are geographically DISJOINT. When one anchor
+    CONTAINS the other it is false: Sargodha (32.0836, 72.6711) sits ~104 km from the Punjab centroid
+    (31.1471, 72.7097), inside the province's ±150 km envelope and hosting a major PAF airbase in central
+    Punjab, so "an entity somewhere in central Punjab" is perfectly compatible with "an entity at
+    Sargodha" — the veto must NOT fire; the pair stays an open merge question for the analyst (the
+    recall-biased-triage doctrine: veto only on *excluding* evidence, queue ambiguity for a human).
+    Karachi, ~900 km away in Sindh, lies outside the envelope — genuinely disjoint, so that veto is sound.
+
+    The envelope radius is the gazetteer's own per-``precision_class`` ``proximity_radius_m`` (authored in
+    ``config/places.yaml`` / mirrored in ``config/resolution.yaml`` — ``province`` = 150 000 m, the ±150 km
+    the map already draws around a province anchor): the same number that snaps a coordinate to the anchor
+    and that renders as its uncertainty envelope, so no radius is invented here. Containment is symmetric —
+    the pair is compatible if EITHER anchor's point lies within the other's radius — so a same-precision
+    pair (city↔city Karachi↔Sargodha, ~974 km, neither inside the other's 15 km) stays incompatible and
+    its veto stands. Deterministic (``geodesic`` is offline arithmetic, gate G1).
+
+    Missing geometry (an anchor with no ``canonical_dd`` or no configured radius) cannot ESTABLISH
+    containment, so the pair is treated as incompatible — the pre-T6 hard veto, byte-identical for the
+    coordless fixtures (gate G2).
+    """
+    by_id = cfg.places.as_map()
+    pa, pb = by_id.get(place_a or ""), by_id.get(place_b or "")
+    if pa is None or pb is None or pa.canonical_dd is None or pb.canonical_dd is None:
+        return True
+    ra = cfg.proximity_radius_m(pa.precision_class or "")
+    rb = cfg.proximity_radius_m(pb.precision_class or "")
+    dist = geodesic(tuple(pa.canonical_dd), tuple(pb.canonical_dd)).meters
+    within = (ra is not None and dist <= ra) or (rb is not None and dist <= rb)
+    return not within
+
+
+def _distinct_place_entity_pairs(
+    graph: EntityGraph, cfg: ResolveConfig, place_of: dict[str, PlaceMatch] | None
+) -> list[tuple[frozenset[str], bool]]:
+    """Every entity pair whose anchors are mutually ``distinct_from``, tagged incompatible? (T6 split).
+
+    One enumeration feeding both consumers below, so the hard-veto set and the still-drawn keep-separate
+    set can never disagree about which pairs the gazetteer declared distinct.
     """
     if not cfg.places.places or not cfg.scorable:
-        return set()
+        return []
     distinct_places = _distinct_place_pairs(cfg)
     if place_of is None:
         place_of = place_matches(graph, cfg)
-    out: set[frozenset[str]] = set()
+    out: list[tuple[frozenset[str], bool]] = []
     for a, b in unordered_pairs(sorted(place_of)):
-        if frozenset((place_of[a].place_id, place_of[b].place_id)) in distinct_places:
-            out.add(frozenset((a, b)))
+        pa, pb = place_of[a].place_id, place_of[b].place_id
+        if frozenset((pa, pb)) in distinct_places:
+            out.append((frozenset((a, b)), _anchors_geographically_incompatible(pa, pb, cfg)))
     return out
+
+
+def place_distinct_pairs(
+    graph: EntityGraph, cfg: ResolveConfig, place_of: dict[str, PlaceMatch] | None = None
+) -> set[frozenset[str]]:
+    """Entity pairs whose gazetteer places are ``distinct_from`` **and geographically incompatible** → a hard veto.
+
+    Computed BEFORE ``resolve_entities`` so the Karachi-Port ≠ Port-Qasim trap vetoes an *entity*-level
+    merge too (two ports that share a shipping neighbourhood must still never fuse), not merely surface as
+    an edge afterwards. Folded into the veto set, so it also blocks transitive fusion in ``finalise``.
+
+    **Containment-aware (T6):** only pairs whose anchors EXCLUDE each other geographically hard-veto (see
+    :func:`_anchors_geographically_incompatible`). A pair whose anchors are in a containment relationship —
+    Sargodha sitting inside the Punjab province envelope — is location-*compatible* and is deliberately
+    absent here, so it flows to the scorer and can surface as an analyst merge card. Those still-distinct
+    PLACE nodes are re-surfaced as keep-separate edges (not merge blocks) by
+    :func:`place_colocated_distinct_pairs`, so meaning (1) survives while meaning (2) correctly stands down.
+    """
+    return {pair for pair, incompatible in _distinct_place_entity_pairs(graph, cfg, place_of) if incompatible}
+
+
+def place_colocated_distinct_pairs(
+    graph: EntityGraph, cfg: ResolveConfig, place_of: dict[str, PlaceMatch] | None = None
+) -> set[frozenset[str]]:
+    """Declared-``distinct_from`` entity pairs whose anchors are **contained-within** (co-located) → keep-separate only.
+
+    The complement of :func:`place_distinct_pairs`: the two gazetteer nodes are still distinct PLACES
+    (Punjab province ≠ Sargodha city — meaning (1)), so the analyst must still see a keep-separate edge —
+    but they are NOT a location impossibility, so they never enter the hard merge veto (meaning (2) stood
+    down). RESOLVE draws these as ``distinct-from`` edges for every such pair it did *not* promote to an
+    open merge candidate, so a real card (the compound ↔ Sargodha pair) is left as the card, not redrawn.
+    """
+    return {pair for pair, incompatible in _distinct_place_entity_pairs(graph, cfg, place_of) if not incompatible}
 
 
 def augment(
