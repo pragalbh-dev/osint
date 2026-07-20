@@ -110,6 +110,16 @@ def resolve(
     # …and again for the endpoints minted a line above, which did not exist for the first pass.
     _refine_node_types(graph, minted, cfg)
 
+    # P3.4b — the place pass above ran BEFORE these endpoints existed, and a minted endpoint holds no
+    # location attrs. But a *descriptive* endpoint NAME may still recite a curated area ("…in central
+    # Punjab"): resolve just those minted ids now, by whole-token coarse-anchor substring (never a precise
+    # pad, never an area-type node), and refold the gazetteer distinct-from veto so it reaches them too.
+    # Without it a Karachi site and a Punjab compound — one place each, not the same place — are offered
+    # as a merge. Substring-only + scoped to ``minted``, so no pre-existing node moves and the first pass
+    # is byte-identical.
+    place_of.update(places.substring_place_matches(graph, cfg, set(minted)))
+    veto |= places.place_distinct_pairs(graph, cfg, place_of)
+
     # Re-read the claim-asserted distinct-froms now that endpoints carry entity ids: a document may state a
     # do-not-merge about a mention that only *became* an entity in the line above. Idempotent (a set union).
     # T3b-C — and add the hard-identifier rail: two entities whose names state DIFFERENT bill-of-lading /

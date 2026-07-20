@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from chanakya.resolve import resolve
-from chanakya.resolve.places import resolve_place
+from chanakya.resolve.entities import build as build_entity_graph
+from chanakya.resolve.places import resolve_place, substring_place_matches
 from chanakya.resolve.rconfig import ResolveConfig
 from chanakya.schemas import PlaceEntry
 from tests.resolve._helpers import entity, mk_config
@@ -490,3 +491,74 @@ def test_identity_gate_absent_leaves_the_old_behaviour(  ) -> None:
         bundle,
     )
     assert {frozenset(p) for p in part.same_as} == {frozenset({"site_a", "site_b"})}
+
+
+# ── P3.4b: a late-minted endpoint whose NAME recites a coarse area binds to that area's envelope ─────
+#
+# A relationship-claim endpoint ("HQ-9/P observed-at <fenced compound … in central Punjab>") is minted
+# after the single place pass, carrying no location attrs at all — so the gazetteer never sees it and the
+# Punjab≠Karachi veto that should keep it apart from a Karachi site cannot fire. substring_place_matches
+# is the second, substring-only pass that reads the coarse toponym out of the descriptive name — coarse
+# anchors only, whole-token only, and never a node whose type already resolves its own coarse identity.
+
+def test_substring_binding_reaches_a_minted_endpoint_reciting_a_coarse_area() -> None:
+    """"…in central Punjab" binds the endpoint to the Punjab province anchor; a pad alias and a
+    partial-word spelling both bind to nothing."""
+    cfg = ResolveConfig.from_bundle(
+        _area_bundle([PUNJAB, KARACHI_AD], place_identity_precision_classes=POINT_IDENTITY)
+    )
+    graph = build_entity_graph(
+        [
+            entity("ep_compound", "basing_site", "fenced compound near a PAF airbase in central Punjab"),
+            entity("ep_pad", "basing_site", "compound in the Malir AD area"),  # a PAD alias — too precise
+            entity("ep_partial", "basing_site", "airbase in Punjabistan"),     # partial word, not a token
+        ]
+    )
+    out = substring_place_matches(graph, cfg, {"ep_compound", "ep_pad", "ep_partial"})
+    assert out["ep_compound"].place_id == "pl_punjab_pk"          # the province (AREA-precision) anchor
+    assert out["ep_compound"].band == "auto" and out["ep_compound"].via == "toponym"
+    assert "ep_pad" not in out       # a pad is a point — a vague name is never snapped to one
+    assert "ep_partial" not in out   # "Punjabistan" does not contain the whole token "Punjab"
+
+
+def test_substring_binding_skips_a_class_the_type_resolves_natively() -> None:
+    """Guard: an anchor class already in the type's ``place_allowed_precision_classes`` is that type's
+    NATIVE granularity — it resolves there through the normal path, never by a fragment of a name. (A
+    ``basing_site`` whose allowed set is widened to include ``province`` therefore stops substring-binding
+    to Punjab; this is what keeps an *area of operations* — allowed on district/city/province — untouched
+    in the real corpus.)"""
+    cfg = ResolveConfig.from_bundle(
+        mk_config(
+            places=[PUNJAB], proximity_radius_m=AREA_RADII,
+            place_allowed_precision_classes={"basing_site": ["pad", "site", "province"]},
+            toponym_descriptive_markers=MARKERS, place_bind_on_curated_toponym=True,
+            place_identity_precision_classes=POINT_IDENTITY,
+        )
+    )
+    graph = build_entity_graph(
+        [entity("ep", "basing_site", "fenced compound near a PAF airbase in central Punjab")]
+    )
+    assert substring_place_matches(graph, cfg, {"ep"}) == {}
+
+
+def test_substring_binding_yields_to_an_exact_name() -> None:
+    """A name that EXACTLY states a curated anchor keeps exact precedence — never a substring case."""
+    cfg = ResolveConfig.from_bundle(
+        _area_bundle([PUNJAB], place_identity_precision_classes=POINT_IDENTITY)
+    )
+    graph = build_entity_graph([entity("ep", "basing_site", "central Punjab")])
+    assert substring_place_matches(graph, cfg, {"ep"}) == {}
+
+
+def test_substring_binding_is_off_unless_the_policy_is_enabled() -> None:
+    """Absent ``place_bind_on_curated_toponym`` ⇒ no second pass, byte-identical (gate G2)."""
+    cfg = ResolveConfig.from_bundle(
+        mk_config(
+            places=[PUNJAB], proximity_radius_m=AREA_RADII,
+            place_identity_precision_classes=POINT_IDENTITY,
+        )  # note: place_bind_on_curated_toponym defaults False
+    )
+    graph = build_entity_graph(
+        [entity("ep", "basing_site", "fenced compound near a PAF airbase in central Punjab")]
+    )
+    assert substring_place_matches(graph, cfg, {"ep"}) == {}

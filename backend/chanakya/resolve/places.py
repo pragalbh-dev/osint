@@ -24,7 +24,7 @@ from .aliases import AliasIndex
 from .cluster import ResolveResult
 from .entities import Entity, EntityGraph, unordered_pairs
 from .geo import LOCATION_ATTRS, Coords, location_attr, parse_coords
-from .normalize import normalize
+from .normalize import normalize, tokens
 from .rconfig import ResolveConfig
 
 # ``LOCATION_ATTRS`` / ``location_attr`` / ``parse_coords`` now live in ``.geo`` (the scorer needs them
@@ -41,6 +41,7 @@ __all__ = [
     "place_distinct_pairs",
     "place_matches",
     "resolve_place",
+    "substring_place_matches",
 ]
 
 
@@ -235,6 +236,10 @@ def _toponym_of(ent: Entity, cfg: ResolveConfig) -> str:
 
     Both passes only ever consult **seeded** forms, so the withheld earned-merge traps ("Chaklala";
     Rahwali's relative-bearing form) stay unreachable by string lookup and must still be earned.
+
+    ``Location.raw`` substring binding for *minted endpoints that recite a coarse area in their name* is
+    deliberately NOT here — it is a separate second pass (:func:`substring_place_matches`) so this
+    single-pass reader stays byte-identical for every claim-backed entity.
     """
     candidates = _toponym_candidates(ent, cfg)
     if cfg.place_bind_on_curated_toponym:
@@ -268,6 +273,65 @@ def _names_a_curated_anchor(toponym: str, cfg: ResolveConfig) -> bool:
     still be earned through ICAO co-reference or geodesic proximity.
     """
     return bool(toponym) and any(_toponym_matches(toponym, place, cfg) for place in cfg.places.places)
+
+
+def _contains_run(haystack: list[str], needle: list[str]) -> bool:
+    """Is ``needle`` a contiguous **whole-token** run inside ``haystack``? (No partial-word hits.)"""
+    n = len(needle)
+    if not n or n > len(haystack):
+        return False
+    return any(haystack[i : i + n] == needle for i in range(len(haystack) - n + 1))
+
+
+def _coarse_curated_alias(candidates: list[str], entity_type: str | None, cfg: ResolveConfig) -> str:
+    """The longest curated **coarse** anchor alias appearing as a whole-token run in any candidate (P3.6+).
+
+    Where :func:`_names_a_curated_anchor` demands EXACT normalised equality, this reads a curated area
+    name out of a *descriptive* one: "fenced compound near a PAF airbase in central Punjab" recites
+    "central Punjab", so it can bind to the Punjab province envelope and the gazetteer's ``distinct_from``
+    veto (Punjab ≠ Karachi ≠ Sargodha) reaches it. Deliberately narrow, three world-statements from
+    config (never a code literal, gate G6):
+
+    * **coarse only** — the anchor's ``precision_class`` is NOT one of ``place_identity_precision_classes``
+      (the *thing* classes pad/site/terminal), i.e. the AREA rungs district/city/province the map draws
+      as an envelope. A vague name is thus never snapped to a curated point. No thing/area split ⇒ bind
+      nothing.
+    * **an envelope this type can't otherwise reach** — the class is NOT in the entity type's
+      ``place_allowed_precision_classes``. A *site* (basing_site → pad/site) borrowing a coarser Punjab
+      envelope is honest; an *area of operations* (→ district/city/province) already resolves its own
+      coarse identity through the normal path, so a fragment of its name must not re-snap it to a city.
+    * **prose, not an admin hierarchy** — the candidate must read as a name (:func:`_reads_as_a_name`),
+      so "…, Malir District, Karachi, Sindh Province, Pakistan" (a bearing/hierarchy string) is skipped.
+
+    Whole-token runs only (``_contains_run`` — no partial-word hits); longest-alias-wins ("central
+    Punjab" beats "Punjab"), ties broken deterministically. Only **seeded** forms are consulted, so the
+    withheld earned-merge traps stay earned-only. Returns the matched curated form (which then binds
+    through the same exact machinery as any other toponym); ``""`` when nothing qualifies.
+    """
+    identity = cfg.place_identity_precision_classes
+    if identity is None:
+        return ""
+    allowed = cfg.place_allowed_precision_classes(entity_type)
+    trans = cfg.transliteration
+    cand_tokens = [tokens(c, trans) for c in candidates if _reads_as_a_name(c, cfg)]
+    best = ""
+    best_key: tuple[int, str] = (0, "")
+    for place in cfg.places.places:
+        pc = place.precision_class or ""
+        if pc in identity:
+            continue  # a precise (thing) anchor — never reachable by a vague descriptive substring
+        if allowed is not None and pc in allowed:
+            continue  # a class this type snaps to natively — resolve it there, not by a name fragment
+        for form in [place.canonical_name, *place.aliases]:
+            atoks = tokens(form, trans)
+            if not atoks:
+                continue
+            key = (len(atoks), normalize(form, trans))
+            if key <= best_key:
+                continue  # a shorter (or tie-losing) alias than one already matched — cannot win
+            if any(_contains_run(ct, atoks) for ct in cand_tokens):
+                best, best_key = form, key
+    return best
 
 
 def _location_of(ent: Entity, cfg: ResolveConfig) -> LocationMention | None:
@@ -309,6 +373,52 @@ def place_matches(graph: EntityGraph, cfg: ResolveConfig) -> dict[str, PlaceMatc
         match = resolve_place(
             loc.toponym, loc.coords, cfg, entity_type=ent.etype, geocode_confidence=loc.geocode_confidence
         )
+        if match.place_id is not None:
+            out[eid] = match
+    return out
+
+
+def substring_place_matches(
+    graph: EntityGraph, cfg: ResolveConfig, ids: set[str]
+) -> dict[str, PlaceMatch]:
+    """Second, **substring-only** place pass for the late-minted endpoints in ``ids`` (P3.4b).
+
+    :func:`place_matches` runs BEFORE endpoint minting (only claim-backed entities carry a frozen
+    location), so a minted endpoint whose *descriptive name* recites a curated area — "fenced compound
+    near a PAF airbase **in central Punjab**" — never reaches the gazetteer, and the ``distinct_from``
+    veto (Punjab ≠ Karachi ≠ Sargodha) that would keep it apart from a Karachi site cannot fire. This
+    resolves exactly those, and only those:
+
+    * a **place-type** minted endpoint (``place_entity_types``) with no coordinate and no hard ID — the
+      coordinate/ID passes already own everything that has one;
+    * whose name carries **no exact** curated anchor of its own (exact match keeps precedence, and is
+      already handled — never re-bound to a different anchor here);
+    * that contains a curated **coarse** area alias as a whole-token run its own type could not otherwise
+      reach (:func:`_coarse_curated_alias`).
+
+    So a vague *site* lands inside an honest area envelope, while area-type nodes (which resolve their
+    coarse identity natively) and admin-hierarchy strings are left untouched — the single pass, the map,
+    and every other entity stay byte-identical. Off unless ``place_bind_on_curated_toponym`` (gate G2).
+    """
+    if not cfg.place_bind_on_curated_toponym:
+        return {}
+    place_types = cfg.place_entity_types
+    out: dict[str, PlaceMatch] = {}
+    for eid in sorted(ids):
+        ent = graph.entities.get(eid)
+        if ent is None or ent.etype not in place_types:
+            continue
+        if parse_coords(location_attr(ent.attrs)) is not None:
+            continue  # brought its own coordinate — resolved by the coordinate path, not a substring
+        if ent.attrs.get("icao") or ent.attrs.get("locode"):
+            continue
+        candidates = _toponym_candidates(ent, cfg)
+        if any(_names_a_curated_anchor(c, cfg) for c in candidates):
+            continue  # states a curated anchor exactly → exact precedence, not a substring case
+        form = _coarse_curated_alias(candidates, ent.etype, cfg)
+        if not form:
+            continue
+        match = resolve_place(form, None, cfg, entity_type=ent.etype)
         if match.place_id is not None:
             out[eid] = match
     return out
