@@ -31,3 +31,6 @@ tracker/todo
 
 .env
 *.pem
+.gstack/
+.playwright-mcp/*
+tmp/qa/*
