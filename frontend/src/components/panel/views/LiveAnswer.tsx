@@ -6,11 +6,12 @@
 // due, in the same grammar the demo's GapsView uses. Renders only in LIVE mode
 // (panelView === 'answer'); the demo keeps its authored HeroAnswer / GapsView.
 
+import { useMemo } from 'react'
 import { useWorkbench } from '@/store/workbench'
-import { askToAnswerModel, humanizeEdge, type LiveAnswerModel } from '@/api/adapters'
+import { askToAnswerModel, claimOwnerIndex, humanizeEdge, splitCitedSentence, type LiveAnswerModel } from '@/api/adapters'
 import { useDisplayName } from '@/api/viewmodel'
 import type { RefusalKind } from '@/api/types'
-import { CitationChip } from '@/components/status/CitationChip'
+import { CitationChip, type ChipStatus } from '@/components/status/CitationChip'
 
 // THREE refusals, three different claims about the world — and an analyst must never see them
 // conflated. "Insufficient evidence to assess" says WE LOOKED AND THE WORLD IS THIN; printing it
@@ -99,16 +100,29 @@ function Refusal({ model }: { model: LiveAnswerModel }) {
 function Answer({ model }: { model: LiveAnswerModel }) {
   // the walk names its endpoints; an id the graph does not know passes through unchanged
   const displayName = useDisplayName()
+  const view = useWorkbench((s) => s.liveView)
+  const openProvenance = useWorkbench((s) => s.openProvenance)
+  const owner = useMemo(() => claimOwnerIndex(view), [view])
+
+  // A citation is one click into the SAME provenance drawer a pin opens: resolve the claim to the
+  // element that carries it and open that, pre-expanded to this claim. A claim with no owner in the
+  // view leaves the chip inert rather than opening an empty drawer.
+  const chip = (c: string, status: ChipStatus) => {
+    const el = owner.get(c) ?? null
+    return <CitationChip key={c} label={c} status={status} onClick={el ? () => openProvenance(el, c) : undefined} />
+  }
+
+  // The assembled answer is one cited sentence per line. When there are hops, the first `hops.length`
+  // lines ARE the hop sentences (assemble emits hops first) and are shown as the structured walk below,
+  // so the prose block renders only the remaining lines (the chokepoint metric, "weighed and not
+  // carried"). Splitting on the newline the backend already writes stops the sentences collapsing into
+  // one paragraph, and each line's trailing "[ids]" marker becomes chips rather than inline text.
+  const lines = (model.answer ? model.answer.split('\n') : []).map((l) => l.trim()).filter(Boolean)
+  const proseLines = model.hops.length > 0 ? lines.slice(model.hops.length) : lines
+
   return (
     <div>
-      {/* the agent's answer, as-is */}
-      {model.answer && (
-        <div className="mb-[22px] text-[15px] leading-[1.55] text-text" style={{ textWrap: 'pretty' }}>
-          {model.answer}
-        </div>
-      )}
-
-      {/* the walk — hops formatted from structure; observed vs inferred is structural */}
+      {/* the walk FIRST — the trace the question asked for; observed vs inferred is structural */}
       {model.hops.length > 0 && (
         <>
           <div className="mb-[14px] text-[10.5px] tracking-[0.06em] text-text-faint">How this was traced</div>
@@ -134,9 +148,7 @@ function Answer({ model }: { model: LiveAnswerModel }) {
                   </div>
                   {hop.citations.length > 0 && (
                     <div className="mt-[8px] flex flex-wrap gap-[7px]">
-                      {hop.citations.map((c) => (
-                        <CitationChip key={c} label={c} status={hop.observed ? 'confirmed' : 'probable'} />
-                      ))}
+                      {hop.citations.map((c) => chip(c, hop.observed ? 'confirmed' : 'probable'))}
                     </div>
                   )}
                 </div>
@@ -146,15 +158,29 @@ function Answer({ model }: { model: LiveAnswerModel }) {
         </>
       )}
 
-      {/* trailing citations not already attached to a hop */}
-      {model.citations.length > 0 && (
-        <div className="mt-[22px] border-t border-hairline pt-[14px]">
-          <div className="mb-[9px] text-[10.5px] tracking-[0.06em] text-text-faint">Sources</div>
-          <div className="flex flex-wrap gap-[7px]">
-            {model.citations.map((c) => (
-              <CitationChip key={c} label={c} status="confirmed" />
-            ))}
-          </div>
+      {/* the conclusion — the derived chokepoint line + "weighed and not carried" (and, when there
+          are no hops, the whole answer). A separator sets it off from the trace above. */}
+      {proseLines.length > 0 && (
+        <div
+          className={
+            model.hops.length > 0
+              ? 'mt-[22px] space-y-[15px] border-t border-hairline pt-[18px]'
+              : 'space-y-[15px]'
+          }
+        >
+          {proseLines.map((line, i) => {
+            const { text, cites } = splitCitedSentence(line)
+            return (
+              <div key={i}>
+                <div className="text-[15px] leading-[1.55] text-text" style={{ textWrap: 'pretty' }}>
+                  {text}
+                </div>
+                {cites.length > 0 && (
+                  <div className="mt-[8px] flex flex-wrap gap-[7px]">{cites.map((c) => chip(c, 'confirmed'))}</div>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
     </div>

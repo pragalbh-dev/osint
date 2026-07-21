@@ -956,6 +956,29 @@ export function askToAnswerModel(data: AskAnswer): LiveAnswerModel {
   }
 }
 
+/** claim_id → the view element (node OR edge) that carries it, so a citation opens the same
+ *  GET /evidence/{id} provenance drawer everything else uses (there is no claim-level route; a
+ *  citation resolves through the element it backs). First owner wins — any element whose
+ *  `claim_ids` includes the claim serves that claim in its /evidence, so which one is immaterial. */
+export function claimOwnerIndex(view: GraphView | null | undefined): Map<string, string> {
+  const m = new Map<string, string>()
+  if (!view) return m
+  for (const n of view.nodes) for (const c of n.claim_ids ?? []) if (!m.has(c)) m.set(c, n.id)
+  for (const e of view.edges) for (const c of e.claim_ids ?? []) if (!m.has(c)) m.set(c, e.id)
+  return m
+}
+
+/** Split one assembled sentence "prose text [c1, c2, …]" into its prose and its citation ids.
+ *  The backend appends a trailing "[id, id]" marker to each sentence (a CLI-style inline cite);
+ *  the web panel renders those ids as clickable chips instead, so the marker is stripped from the
+ *  displayed prose. A sentence with no marker returns its text unchanged and no cites. */
+export function splitCitedSentence(line: string): { text: string; cites: string[] } {
+  const m = line.match(/^(.*)\s*\[([^[\]]+)\]\s*$/)
+  if (!m) return { text: line.trim(), cites: [] }
+  const cites = m[2].split(',').map((s) => s.trim()).filter(Boolean)
+  return { text: m[1].trim(), cites }
+}
+
 // ─────────────────── live tripwires / alert feed (derived from /view) ───────────────────
 // The alert feed rides in on GET /view — it is REAL fired state, not a picture of a
 // tripwire. Two shapes come out of it: a per-firing model (what changed, its evidence,
