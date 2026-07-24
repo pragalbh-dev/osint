@@ -237,3 +237,51 @@ the concrete scenario that forced it.
   A present-both answer (each clause cited by its own cluster) and a reasoned-choice-with-hedge both **pass**
   — and "a legitimate present-both answer must pass" is an explicit test the guardrail has to satisfy, so we
   prove it doesn't over-block.
+
+---
+
+## 7. Delivered (2026-07-24)
+
+Built on `feat/ask-identity-aware` (off `design/resolution-redesign`), three-hands per §3, corpus-independent
+unit tests, each stage a bisectable commit. **Full backend suite: 1067 passed, 8 skipped, 3 xfailed, 0
+failures** — the 3 xfails are pre-existing and unrelated (the two golden-`expected_view.json` regenerations
+pending the data pass, + the known based-at supersede refinement); this work introduced none. All changes are
+**query-time / agent-layer** — `rebuild()` is untouched, so G1/G2 (rebuild purity, drawn-view golden) hold.
+
+- **A — time.** A1: `get_node.timeline` (classified by reusing `resolve/succession.classify_succession`) +
+  `_node_brief.contested_attrs`. A2+A3: prompt block + `_from_get_node` timeline rendering (update ≠
+  contradiction; genuine clash → present both). **A4 (edge validity) DEFERRED** — minor; relocation is the
+  monitor's graph-diff, not ASK's (decision S-1).
+- **B — coverage.** B1: `graph_coverage` tool; the summary is computed once at the `/ask` route (the only
+  place holding the logs) exactly as `GET /coverage` does, and threaded to `ToolContext`. B3: `_from_coverage`
+  builder + `COVERAGE_PREFIX` full-skip citation exemption (a derived aggregate, not a world-claim).
+- **C — identity.** C1: `agent/identity.py` + a curated `identity` field on `get_node`/`_edge_brief`/
+  `get_evidence` — a **label + corroboration-signal names, never a number** (G5/D-2); the `resolved_from`
+  float leak is closed. **C3 FOLDED into C4** as prompt discipline (no dedicated fragmented-expand tool — the
+  pieces already exist via C1's `probable_links` + `neighbors`; honesty lives in C4+D; building dormant recall
+  machinery was not warranted). C4+C5: identity prompt block (two-axis discipline, four-state combination,
+  fragmented-trace handling) + `Identity:` rendering + its full-skip exemption.
+- **D — the guard, reframed by adversarial analysis.** The assembler + entailment validator were confirmed
+  **sound** (the three hypothesised laundering vectors — distinct-from/probable name-collision, and the coarse
+  bridge — are all blocked: confirmed merges collapse to one node; probable/possible/distinct stay separate
+  nodes; `find_paths` excludes the resolution lanes; the deterministic checks fail closed). The **real** hole
+  was one layer up: **`_reachable`** (the anchored pool behind `query_graph` and the `graph_analyze`
+  analyses) walked *all* incident edges, so an anchored analysis could reach across a `distinct-from` wall (or
+  an unconfirmed `same-as`) and nominate a walled sibling's component as the subject's critical chokepoint —
+  and pass validation, because the `Chokepoint:` line is NLI-exempt. That asserts an **unearned identity** —
+  the non-negotiable. **Fix:** `_reachable` now restricts to `ctx.traversable` (domain) lanes, mirroring
+  `find_paths`. So the true Stage D is a **root-cause reachability fix**, not the validator bridge-gating first
+  hypothesised — a good example of why the guard was verified adversarially before being built.
+
+### Secondary follow-ups (optional, NON-safety — noted, not built)
+- `_from_neighbors` renders resolution-lane edges as rough flat hops (no `Identity:` framing) — cosmetic.
+- A `neighbors` answer that includes a **claimless** `candidate same-as` edge is **over-refused** (the uncited
+  tag-along line sinks the whole answer) — a *recall* cost, not a safety hole; surfaces only once the data
+  pass adds candidate edges. Cheapest sweep: have `_from_neighbors` skip or explicitly label resolution-lane
+  edges. Left for a targeted follow-up.
+
+### Dormancy (honest)
+Per the redesign's calibration ledger, the probable/possible identity tiers and most attribute timelines are
+**dormant on the current frozen corpus** (partition byte-unchanged) — the identity/timeline surfaces light up
+once the §B data-pass cases land. Correctness does not depend on that: every mechanism is pinned by
+corpus-independent unit tests.
