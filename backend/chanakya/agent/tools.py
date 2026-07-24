@@ -24,6 +24,7 @@ from chanakya.schemas import DateValue, EdgeView, NodeView, canonical_iso_bounds
 
 from . import analyses
 from .context import ToolContext, normalize, squash
+from .identity import edge_identity, node_identity
 from .timeline import classify_attr_timeline
 
 # ── tuning knobs (agent-local; gate G6 scopes credibility/resolve/materiality/observe, not agent) ──
@@ -93,7 +94,7 @@ def _node_brief(node: NodeView) -> dict[str, Any]:
 def _edge_brief(ctx: ToolContext, edge: EdgeView, pivot: str) -> dict[str, Any]:
     other = ctx.other_end(edge, pivot)
     neighbour = ctx.nodes_by_id.get(other)
-    return {
+    brief: dict[str, Any] = {
         "edge_id": edge.id,
         "edge_type": edge.type,
         "src": edge.source,
@@ -107,6 +108,14 @@ def _edge_brief(ctx: ToolContext, edge: EdgeView, pivot: str) -> dict[str, Any]:
         if edge.freshness is None
         else {"last_support_time": edge.freshness.last_support_time, "decay_factor": edge.freshness.decay_factor},
     }
+    # Identity lane (same-as / distinct-from): surface the curated identity LABEL + corroboration-signal
+    # names under a distinct ``identity`` key — never the raw ``merge_confidence``/``attrs`` floats, and
+    # never overloading the truth ``status`` above (D-2 / G5). Domain edges get no ``identity`` key.
+    if edge.type in ("same-as", "distinct-from"):
+        ident = edge_identity(edge)
+        if ident is not None:
+            brief["identity"] = ident
+    return brief
 
 
 def _resolve_claim(ctx: ToolContext, claim_id: str, credibility: float | None = None) -> dict[str, Any]:
@@ -283,7 +292,13 @@ def get_node(ctx: ToolContext, node_id: str) -> dict[str, Any]:
     if n is None:
         raise ToolError(f"no node with id '{node_id}'", suggestion="call find_entity to resolve a name first")
     out = _node_brief(n)
-    out["attrs"] = dict(n.attrs)
+    # Scrub ``resolved_from`` from the raw attrs dump: it carries the merge's ``merge_confidence`` +
+    # ``breakdown`` FLOATS, which must never reach the model (D-2 / G5). The curated ``identity`` field
+    # below is the sole, float-free identity surface on get_node.
+    out["attrs"] = {k: v for k, v in n.attrs.items() if k != "resolved_from"}
+    ident = node_identity(ctx, n)
+    if ident is not None:
+        out["identity"] = ident
     out["freshness"] = (
         None
         if n.freshness is None
@@ -541,7 +556,7 @@ def get_evidence(ctx: ToolContext, ref_id: str) -> dict[str, Any]:
     per_claim = el.confidence.per_claim_credibility if el.confidence else {}
     indicators = [_resolve_claim(ctx, cid, per_claim.get(cid)) for cid in el.claim_ids]
     n_sources = len({i["source"]["source_id"] for i in indicators if i.get("available")})
-    return {
+    out: dict[str, Any] = {
         "ref_id": ref_id,
         "ref_kind": "node" if node is not None else "edge",
         "status": el.status,
@@ -549,6 +564,11 @@ def get_evidence(ctx: ToolContext, ref_id: str) -> dict[str, Any]:
         "corroboration": {"n_sources": n_sources, "n_independent_groups": len(el.supporting_claims)},
         "opposing_claims": list(el.opposing_claims),
     }
+    # For a same-as identity link, surface the curated *why* (label + corroboration-signal names) alongside
+    # the claims that assert the identity — never the raw merge_confidence/breakdown floats (D-2 / G5).
+    if node is None and edge is not None and edge.type == "same-as":
+        out["identity"] = edge_identity(edge)
+    return out
 
 
 # ── 7. check_sufficiency ─────────────────────────────────────────────────────────────────────
