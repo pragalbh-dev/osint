@@ -24,6 +24,7 @@ from chanakya.schemas import DateValue, EdgeView, NodeView, canonical_iso_bounds
 
 from . import analyses
 from .context import ToolContext, normalize, squash
+from .timeline import classify_attr_timeline
 
 # ── tuning knobs (agent-local; gate G6 scopes credibility/resolve/materiality/observe, not agent) ──
 DEFAULT_TOP_K = 3          # spine/09 beam ≈ 3
@@ -61,7 +62,7 @@ def _attr_value(node: NodeView, attr: str) -> Any:
 
 def _node_brief(node: NodeView) -> dict[str, Any]:
     mat = node.materiality
-    return {
+    brief: dict[str, Any] = {
         "node_id": node.id,
         "type": node.type,
         "name": node.name,
@@ -76,6 +77,17 @@ def _node_brief(node: NodeView) -> dict[str, Any]:
             "contributing_refs": list(mat.contributing_refs),
         },
     }
+    # Additive flag: attributes where sources genuinely DISAGREE (a contradiction) or can't be placed in
+    # time (unorderable) — the "not just an update" signal. Settled (single) and clean successions
+    # (ordered) are excluded; the full classified series lives in get_node's ``timeline``. Empty ⇒ omit.
+    contested = sorted(
+        attr
+        for attr, series in (getattr(node, "attr_history", None) or {}).items()
+        if classify_attr_timeline(series)["status"] in ("contradiction", "unorderable")
+    )
+    if contested:
+        brief["contested_attrs"] = contested
+    return brief
 
 
 def _edge_brief(ctx: ToolContext, edge: EdgeView, pivot: str) -> dict[str, Any]:
@@ -285,6 +297,17 @@ def get_node(ctx: ToolContext, node_id: str) -> dict[str, Any]:
     out["sufficiency_satisfied"] = None if n.sufficiency is None else n.sufficiency.satisfied
     if n.location is not None:
         out["location"] = {"raw": n.location.raw, "lat": n.location.wgs84_lat, "lon": n.location.wgs84_lon}
+    # Classified value-history for attributes that CHANGED or CONFLICT (status != single). Settled attrs are
+    # already in ``attrs`` above, so they're omitted here to keep the payload lean; the whole key is omitted
+    # when nothing is unsettled. Each entry is the succession verdict + the oldest→newest series (G4: every
+    # series entry carries its ``claim_id``, so a superseded/contested value is still one click from source).
+    timeline: dict[str, Any] = {}
+    for attr, series in (getattr(n, "attr_history", None) or {}).items():
+        classified = classify_attr_timeline(series)
+        if classified["status"] != "single":
+            timeline[attr] = classified
+    if timeline:
+        out["timeline"] = timeline
     return out
 
 
