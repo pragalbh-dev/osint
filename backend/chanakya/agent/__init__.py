@@ -8,7 +8,7 @@ returns a first-class refusal (Known Gap + missing slots + next coverage due) �
 (the disqualifying line).
 
 Frozen signature (F0-amendment 2026-07-18): ``ask(question, view, config, llm=None, claims=None) -> AskAnswer``.
-Two *optional* query-time inputs the F0 stub lacked (both additive — the existing/planned caller
+The *optional* query-time inputs the F0 stub lacked (all additive — the existing/planned caller
 ``ask(question, view, config)`` in the API session is unaffected):
 
 * ``llm`` — the query-time :class:`~chanakya.agent.client.LLMClient` seam (planner + entailment judge).
@@ -17,6 +17,10 @@ Two *optional* query-time inputs the F0 stub lacked (both additive — the exist
   only; the record bodies (``kind``, ``doc_ref``, source, dates) stay in the evidence log, but
   ``get_evidence`` (source/date/span) and observed-vs-inferred (from ``kind``) need them. The API passes
   ``{c.claim_id: c for c in store.replay()}``; tests pass the fixture's claims.
+* ``coverage`` — the identity-resolution coverage summary (``IdentityCoverage``), computed by the caller
+  the SAME way as ``GET /coverage`` (single source of truth) and threaded to the ``graph_coverage`` tool so
+  the planner can answer "what's unresolved / where are the collection gaps". ``None`` (e.g. a bare
+  test/CLI call) ⇒ the tool refuses gracefully rather than recomputing the partition.
 
 See ``artifacts/plan/PROGRESS.md`` → Contract amendments and ``DECISIONS.md`` §6 (ASK).
 """
@@ -38,6 +42,7 @@ from .validate import validate_answer
 if TYPE_CHECKING:
     from chanakya.agent.client import LLMClient
     from chanakya.schemas import ClaimRecord, PriorTurn
+    from chanakya.view.coverage import IdentityCoverage
 
 __all__ = ["ask", "ToolContext", "propose_observable_from_text", "ObservableProposal"]
 
@@ -49,6 +54,7 @@ def ask(
     llm: LLMClient | None = None,
     claims: Mapping[str, ClaimRecord] | None = None,
     history: list[PriorTurn] | None = None,
+    coverage: IdentityCoverage | None = None,
 ) -> AskAnswer:
     """Answer a question over an already-rebuilt view with per-hop citations, or refuse honestly.
 
@@ -56,7 +62,7 @@ def ask(
     planner context so a follow-up can resolve references to entities named in an earlier answer; the
     backend stays stateless per request. ``None``/empty ⇒ the single-question path, unchanged.
     """
-    ctx = ToolContext.build(view, claims or {}, config)
+    ctx = ToolContext.build(view, claims or {}, config, coverage=coverage)
     resolved_llm = llm if llm is not None else build_default_client()
 
     if resolved_llm is not None:

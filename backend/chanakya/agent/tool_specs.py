@@ -194,6 +194,19 @@ TOOL_SPECS: list[dict[str, Any]] = [
         },
         ["subject_id", "analysis"],
     ),
+    _spec(
+        "coverage",
+        "Return the identity-resolution coverage summary: how many entity identity-links are confirmed / "
+        "probable / possible overall and per entity type, plus the entity types flagged as COLLECTION GAPS "
+        "(their unresolved-identity load is high relative to confirmed merges) and the policy dials in "
+        "force. Use for questions about what is unresolved / what we don't yet know / where more collection "
+        "is needed. Do NOT use it to answer a factual question about a specific entity or relationship (use "
+        "find_entity / get_node / graph_analyze for those) or to judge one node's evidence sufficiency (use "
+        "check_sufficiency); it reports the identity-resolution coverage state, not facts about the world. "
+        "Takes no arguments.",
+        {},
+        [],
+    ),
 ]
 
 

@@ -656,6 +656,25 @@ def check_sufficiency(ctx: ToolContext, scope: str) -> dict[str, Any]:
     }
 
 
+# ── 8. coverage (the collection-gap lens) ────────────────────────────────────────────────────────
+
+def coverage_tool(ctx: ToolContext) -> dict[str, Any]:
+    """The identity-resolution coverage summary — how many entity identity-links are confirmed / probable /
+    possible (overall + per type), which entity types are COLLECTION GAPS, and the policy dials in force.
+
+    Single source of truth: the summary is computed by the CALLER exactly as ``GET /coverage`` does and
+    injected via :attr:`ToolContext.coverage`; this tool only serialises it, it never recomputes the
+    partition. When no summary was injected (a bare test/CLI ``ask`` call) it refuses gracefully with an
+    actionable error, never a crash and never a fabricated zero-count report."""
+    if ctx.coverage is None:
+        raise ToolError(
+            "identity coverage is not available",
+            suggestion="this ask() call was built without a coverage summary; the /ask route supplies one — "
+            "answer the structural parts of the question from the other tools, or use GET /coverage directly",
+        )
+    return ctx.coverage.model_dump()
+
+
 # ── dispatcher ─────────────────────────────────────────────────────────────────────────────────
 
 _REQUIRED: dict[str, list[str]] = {
@@ -667,6 +686,7 @@ _REQUIRED: dict[str, list[str]] = {
     "get_evidence": ["ref_id"],
     "check_sufficiency": ["scope"],
     "analyze": ["subject_id", "analysis"],
+    "coverage": [],
 }
 
 _FUNCS = {
@@ -678,6 +698,7 @@ _FUNCS = {
     "get_evidence": get_evidence,
     "check_sufficiency": check_sufficiency,
     "analyze": analyses.analyze,
+    "coverage": coverage_tool,
 }
 
 

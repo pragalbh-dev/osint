@@ -12,6 +12,7 @@ import re
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from rank_bm25 import BM25Okapi
 
@@ -24,6 +25,10 @@ from chanakya.schemas import (
     NodeView,
     SourceRegistryEntry,
 )
+
+if TYPE_CHECKING:
+    # Annotation-only (query-time coverage summary); guarded to avoid any agent→view import edge.
+    from chanakya.view.coverage import IdentityCoverage
 
 _WS = re.compile(r"\s+")
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")
@@ -67,6 +72,10 @@ class ToolContext:
     view: GraphView
     claims: Mapping[str, ClaimRecord]
     config: ConfigBundle
+    # Query-time identity-resolution coverage summary, computed by the caller the SAME way as GET /coverage
+    # (single source of truth) and injected here — the graph_coverage tool reads it, never recomputes it.
+    # None when the caller supplied none (e.g. a bare test/CLI build); the tool then refuses gracefully.
+    coverage: IdentityCoverage | None = None
 
     nodes_by_id: dict[str, NodeView] = field(default_factory=dict)
     edges_by_id: dict[str, EdgeView] = field(default_factory=dict)
@@ -85,8 +94,9 @@ class ToolContext:
         view: GraphView,
         claims: Mapping[str, ClaimRecord],
         config: ConfigBundle,
+        coverage: IdentityCoverage | None = None,
     ) -> ToolContext:
-        ctx = cls(view=view, claims=claims, config=config)
+        ctx = cls(view=view, claims=claims, config=config, coverage=coverage)
         ctx.nodes_by_id = {n.id: n for n in view.nodes}
         ctx.edges_by_id = {e.id: e for e in view.edges}
         out_edges: dict[str, list[EdgeView]] = defaultdict(list)
