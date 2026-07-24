@@ -431,12 +431,20 @@ def find_paths(
 # ── 5. query_graph (the generalist) ────────────────────────────────────────────────────────────
 
 def _reachable(ctx: ToolContext, anchor: str, max_hops: int) -> list[NodeView]:
+    # Resolution/evidence lanes (same-as / distinct-from / …) are NOT domain relationships: reaching
+    # THROUGH them silently pools a *different* entity's subgraph into an anchored analysis (crossing a
+    # distinct-from wall or an unconfirmed same-as), which would let an analysis assert an unearned
+    # identity — the non-negotiable. Cross-identity pooling must be an explicit, hedged planner decision,
+    # never a side effect of reachability. Mirror find_paths: restrict to the traversable (domain) lanes.
+    allow = set(ctx.traversable) if ctx.traversable else None
     seen = {anchor}
     frontier = [anchor]
     for _ in range(min(max_hops, MAX_HOPS_CAP)):
         nxt = []
         for node in frontier:
             for e in ctx.incident_edges(node, "both"):
+                if allow is not None and e.type not in allow:
+                    continue
                 other = ctx.other_end(e, node)
                 if other not in seen:
                     seen.add(other)
