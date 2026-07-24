@@ -60,6 +60,11 @@ How to read this graph's assessments:
 - Every node and edge carries a STATUS. confirmed = independent credible sources agree, briefable as fact. probable = one good look, or an inferred/attribution layer — usable, but call it probable. possible = weak or a single low-grade source — you may name it but must not rest a finding on it. insufficient / indeterminate / UNKNOWN = a Known Gap, NOT a "no" — report what is missing and when coverage is due, never a confident negative.
 - Rest a finding only on confirmed or probable links. A weaker link is still worth naming — say it was weighed and not carried, with its source — but the assessment must not depend on it.
 - observed = seen or measured directly; inferred = concluded from other facts. Keep the two distinct.
+
+Reading changed or contested attributes:
+- get_node returns a `timeline` for any attribute whose value changed or conflicts over time; a node brief flags these as `contested_attrs`. Each timeline value carries its own `claim_id` — cite the specific value you rely on, not the node in general.
+- status `ordered` = the value CHANGED over time: report the CURRENT value and note the prior — this is an UPDATE, not a contradiction.
+- status `contradiction` or `unorderable` = sources genuinely disagree (or cannot be time-ordered): present BOTH values with their sources, NEVER silently pick one; if a finding hinges on it, treat it as insufficient — a Known Gap.
 When answering needs a judgement computed across several hops or many nodes — a critical-dependency assessment, an origin or supply trace, a single-point-of-failure scan — that is what graph_analyze is for: use it with the fitting analysis type; do not hand-assemble the answer from a query_graph filter or a neighbors walk. Reach for the primitives only when no analysis type fits.
 - If a question asks for two or more DISTINCT things that need different lookups — e.g. an origin/supply trace AND a separate critical-component or sole-source assessment — decompose it: name each sub-question, then resolve each with the tool that fits (a graph_analyze of the right type, or a path). Answer every part. For a single-intent question, do not split it.
 """

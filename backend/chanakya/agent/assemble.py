@@ -493,6 +493,44 @@ def _from_neighbors(trace: AgentTrace, ctx: ToolContext) -> _Built | None:
     return built
 
 
+def _timeline_sentence(attr: str, tl: dict) -> tuple[str, list[str]] | None:
+    """One cited sentence for a changed/contested attribute from get_node's ``timeline`` (spine/09; A1 shape).
+
+    An ``ordered`` attr is an UPDATE — the value changed over time — so the sentence names the CURRENT value
+    (with its ``event_time`` when known) and the prior one(s), framed as a revision, and cites EVERY value it
+    names (current + prior). A ``contradiction``/``unorderable`` attr is a genuine disagreement — the sentence
+    presents ALL distinct values, says the sources conflict (or cannot be time-ordered) and that no current
+    value is asserted, and NEVER picks one; it cites every series entry. Returns ``None`` when there is
+    nothing to cite. Claim ids are deduped, order-preserving (the module-wide citation pattern)."""
+    status = tl.get("status")
+    series = list(tl.get("series") or [])
+    if not series:
+        return None
+    label = attr.replace("_", " ")
+    if status == "ordered":
+        current = tl.get("current") or {}
+        cur_cid = current.get("claim_id")
+        prior = [s for s in series if s.get("claim_id") != cur_cid]
+        event_time = next((s.get("event_time") for s in series if s.get("claim_id") == cur_cid), None)
+        as_of = f" as of {event_time}" if event_time else ""
+        prior_vals = ", ".join(str(s.get("value")) for s in prior) or "an earlier value"
+        text = (
+            f"{label} was updated to {current.get('value')}{as_of}, revising the earlier {prior_vals} "
+            f"— a change over time, not a contradiction"
+        )
+        cites = [cur_cid, *(s.get("claim_id") for s in prior)]
+    else:  # contradiction / unorderable — a genuine disagreement, no value picked
+        distinct = list(dict.fromkeys(str(s.get("value")) for s in series))
+        why = "cannot be time-ordered" if status == "unorderable" else "sources conflict"
+        text = (
+            f"{label} is contested — {' vs '.join(distinct)} ({why}); no current value is asserted, "
+            f"so this is a Known Gap"
+        )
+        cites = [s.get("claim_id") for s in series]
+    cites = [c for c in dict.fromkeys(cites) if c]
+    return (text, cites) if cites else None
+
+
 def _from_get_node(trace: AgentTrace, ctx: ToolContext) -> _Built | None:
     call = trace.last("get_node")
     if call is None:
@@ -511,6 +549,20 @@ def _from_get_node(trace: AgentTrace, ctx: ToolContext) -> _Built | None:
         _sentence(f"{_name(ctx, r['node_id'])} is a {r.get('type')} — {r.get('status')}{extra}", cids)
     )
     built.citations = list(dict.fromkeys(cids))
+    # Changed / contested attributes: one cited sentence per timeline attr, AFTER the identity sentence, in
+    # SORTED attr order (determinism). An ordered attr reads as an update (current + prior, both cited); a
+    # contradiction/unorderable one presents every distinct value without picking one, cited to every entry.
+    # Every such sentence carries ≥1 resolvable claim (G4) or is dropped. No timeline ⇒ unchanged behaviour.
+    for attr in sorted(r.get("timeline") or {}):
+        made = _timeline_sentence(attr, r["timeline"][attr])
+        if made is None:
+            continue
+        text, cites = made
+        cites = _cite_ok(ctx, cites)
+        if not cites:
+            continue
+        built.sentences.append(_sentence(text, cites))
+        built.citations.extend(c for c in cites if c not in built.citations)
     return built
 
 
