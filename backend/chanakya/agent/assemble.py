@@ -36,6 +36,12 @@ WEIGHED_NOT_CARRIED_PREFIX = "Weighed and not carried:"
 # validator skips it by this prefix, exactly as it exempts the two derived/rejected sentence classes above).
 # A single-analysis answer never emits one, so this prefix cannot appear in the unchanged single-shape path.
 SUBQUESTION_HEADER_PREFIX = "▸ "
+# COVERAGE — an identity-resolution coverage line: a DERIVED AGGREGATE over the resolution state (counts of
+# confirmed/probable/possible identity links, and the types flagged as collection gaps), NOT a claim about
+# the world. It is built deterministically from the ``graph_coverage`` tool's returned numbers, never from
+# model prose, so it carries no claim citation and — like the sub-question header — is FULLY exempt from the
+# per-sentence citation/entailment validator (there is nothing about the world's evidence to cite or entail).
+COVERAGE_PREFIX = "Coverage:"
 
 
 @dataclass
@@ -586,7 +592,53 @@ def _from_get_evidence(trace: AgentTrace, ctx: ToolContext) -> _Built | None:
     return built or None
 
 
-_BUILDERS = (_from_analyze, _from_paths, _from_query_graph, _from_neighbors, _from_get_node, _from_get_evidence)
+def _from_coverage(trace: AgentTrace, ctx: ToolContext) -> _Built | None:
+    """Render a ``graph_coverage`` result — the identity-resolution coverage summary — into an honest
+    coverage answer. This is the LAST-priority builder: a genuine "what's still unresolved / where do we
+    need more collection" question calls only ``graph_coverage`` (every earlier builder returns None), and
+    any substantive domain answer must always win over a coverage report.
+
+    The sentences are a DERIVED AGGREGATE over the resolution state (counts of confirmed/probable/possible
+    identity links; the entity types flagged as collection gaps), NOT claims about the world — so each is
+    built DETERMINISTICALLY from the tool result's own numbers (never model prose), starts with
+    :data:`COVERAGE_PREFIX`, and carries NO citation (there is no world-fact to cite; the validator
+    full-skips these by that prefix). No usable coverage — no call, or the tool errored (recorded as an
+    ``{error, ...}`` dict) — returns None so the other builders / the refusal own the answer.
+    """
+    call = trace.last("coverage")
+    if call is None or "error" in call.result:
+        return None
+    r = call.result
+    sentences = [
+        _sentence(
+            f"{COVERAGE_PREFIX} identity links — {r.get('confirmed', 0)} confirmed, "
+            f"{r.get('probable', 0)} probable, {r.get('possible', 0)} possible.",
+            [],
+        )
+    ]
+    gaps = sorted(str(g) for g in (r.get("collection_gaps") or []))
+    if gaps:
+        sentences.append(
+            _sentence(
+                f"{COVERAGE_PREFIX} collection gaps (unresolved-identity load high vs confirmed merges) on "
+                f"{', '.join(gaps)} — more evidence needed on these types.",
+                [],
+            )
+        )
+    return _Built(sentences=sentences, citations=[])
+
+
+# _from_coverage is LAST: lowest priority, so a substantive domain answer always wins; it fires only for a
+# genuine what's-unresolved question (all earlier builders return None) or returns None on error/no-call.
+_BUILDERS = (
+    _from_analyze,
+    _from_paths,
+    _from_query_graph,
+    _from_neighbors,
+    _from_get_node,
+    _from_get_evidence,
+    _from_coverage,
+)
 
 
 # ── refusal ─────────────────────────────────────────────────────────────────────────────────

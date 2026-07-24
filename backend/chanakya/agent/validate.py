@@ -20,7 +20,12 @@ from dataclasses import dataclass, field
 
 from chanakya.schemas import AskAnswer, ClaimRecord, EntityDescriptor, EventDescriptor, Triple
 
-from .assemble import DERIVED_METRIC_PREFIX, SUBQUESTION_HEADER_PREFIX, WEIGHED_NOT_CARRIED_PREFIX
+from .assemble import (
+    COVERAGE_PREFIX,
+    DERIVED_METRIC_PREFIX,
+    SUBQUESTION_HEADER_PREFIX,
+    WEIGHED_NOT_CARRIED_PREFIX,
+)
 from .client import LLMClient
 from .context import ToolContext
 from .loop import AgentTrace
@@ -167,7 +172,13 @@ def validate_answer(
         # a full skip — there is nothing to cite or entail). The cited sub-answer sentences it precedes are
         # validated normally, so the answer's assertions stay fully grounded. Emitted only when a question
         # decomposed into ≥2 analyses; a single-shape answer never contains one.
-        if sent.startswith(SUBQUESTION_HEADER_PREFIX):
+        # A coverage line ("Coverage: identity links — …") is likewise a STRUCTURAL/derived report of the
+        # identity-resolution state, built deterministically from the graph_coverage tool's own counts, not a
+        # claim about the world's evidence — so it carries no citation and is exempt from every per-sentence
+        # check here (uncited, count_mismatch, entailment), a full skip for the same reason as the header.
+        # Its integers are coverage counts, NOT entity counts, so the count-validator must not (and does not)
+        # test them against the tool-count ceiling.
+        if sent.startswith(SUBQUESTION_HEADER_PREFIX) or sent.startswith(COVERAGE_PREFIX):
             continue
         cites = _cites(sent)
         if not cites:
