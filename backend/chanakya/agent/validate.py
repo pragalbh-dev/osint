@@ -23,6 +23,7 @@ from chanakya.schemas import AskAnswer, ClaimRecord, EntityDescriptor, EventDesc
 from .assemble import (
     COVERAGE_PREFIX,
     DERIVED_METRIC_PREFIX,
+    IDENTITY_PREFIX,
     SUBQUESTION_HEADER_PREFIX,
     WEIGHED_NOT_CARRIED_PREFIX,
 )
@@ -178,7 +179,14 @@ def validate_answer(
         # check here (uncited, count_mismatch, entailment), a full skip for the same reason as the header.
         # Its integers are coverage counts, NOT entity counts, so the count-validator must not (and does not)
         # test them against the tool-count ceiling.
-        if sent.startswith(SUBQUESTION_HEADER_PREFIX) or sent.startswith(COVERAGE_PREFIX):
+        # An identity line ("Identity: … is a confirmed merge of N mentions …") is likewise a DERIVED report
+        # of the resolution state (labels + signal names from get_node's curated identity field), not a claim
+        # about the world's evidence — so it too carries no citation and is fully exempt, for the same reason.
+        if (
+            sent.startswith(SUBQUESTION_HEADER_PREFIX)
+            or sent.startswith(COVERAGE_PREFIX)
+            or sent.startswith(IDENTITY_PREFIX)
+        ):
             continue
         cites = _cites(sent)
         if not cites:

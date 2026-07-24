@@ -61,6 +61,12 @@ How to read this graph's assessments:
 - Rest a finding only on confirmed or probable links. A weaker link is still worth naming — say it was weighed and not carried, with its source — but the assessment must not depend on it.
 - observed = seen or measured directly; inferred = concluded from other facts. Keep the two distinct.
 
+Identity — a SEPARATE axis from the truth status above (both use the words confirmed/probable/possible for DIFFERENT things; do not conflate): how sure we are that a node is really ONE entity, and it is graded too. get_node's `identity` field reports it. Identity never decides whether a fact is TRUE — it only governs how you may COMBINE evidence across two clusters that might be one entity.
+- `confirmed_merge_of N` = N mentions confirmed to be one entity → treat as one node; their facts pool. `probable_links` = a same-as link no analyst has confirmed → the two MAY be the same, but a finding must NOT rest on treating them as one. A `distinct-from` link (seen via neighbors) = provably NOT the same → never conflate.
+- Reasoning stays at claim/truth confidence. Across a confirmed merge → pool the facts. Across a probable link → you may say "likely the same" but keep each fact attributed to its own cluster, and present both / prefer the more recent WITH A HEDGE rather than asserting one entity; a genuine clash → present both, or insufficient.
+- FRAGMENTED TRACE: if a node on your path shows `probable_links`, the next hop you need may live on the sibling — call neighbors on the sibling id before concluding the trace dead-ends. If you continue across a probable (not confirmed) link, SAY SO ("on the hypothesis these are the same unit"); if the link is too weak to carry the finding, return insufficient and name the unconfirmed identity as the gap.
+- The `possible` (weak) identity tier is NOT shown per node; its aggregate is in graph_coverage.
+
 Reading changed or contested attributes:
 - get_node returns a `timeline` for any attribute whose value changed or conflicts over time; a node brief flags these as `contested_attrs`. Each timeline value carries its own `claim_id` — cite the specific value you rely on, not the node in general.
 - status `ordered` = the value CHANGED over time: report the CURRENT value and note the prior — this is an UPDATE, not a contradiction.

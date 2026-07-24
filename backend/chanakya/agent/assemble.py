@@ -42,6 +42,12 @@ SUBQUESTION_HEADER_PREFIX = "▸ "
 # model prose, so it carries no claim citation and — like the sub-question header — is FULLY exempt from the
 # per-sentence citation/entailment validator (there is nothing about the world's evidence to cite or entail).
 COVERAGE_PREFIX = "Coverage:"
+# IDENTITY — a per-node identity-resolution report: how the RESOLVER collapsed (or has NOT yet collapsed)
+# mentions into this one entity. Built deterministically from get_node's curated ``identity`` field only
+# (labels + corroboration-signal NAMES — never a float, never model prose), so — exactly like COVERAGE_PREFIX
+# — it derives from the resolution state, not from evidence about the world: it carries no claim citation and
+# is FULLY exempt from the per-sentence citation/entailment validator (nothing about the world to cite/entail).
+IDENTITY_PREFIX = "Identity:"
 
 
 @dataclass
@@ -569,6 +575,32 @@ def _from_get_node(trace: AgentTrace, ctx: ToolContext) -> _Built | None:
             continue
         built.sentences.append(_sentence(text, cites))
         built.citations.extend(c for c in cites if c not in built.citations)
+    # Identity (C5): an honest per-node report of the RESOLUTION state, AFTER the identity/status and timeline
+    # sentences. Built DETERMINISTICALLY from get_node's curated ``identity`` field only (labels + corroboration-
+    # signal NAMES — never a number, never model prose). Like the Coverage: line, each derives from resolution
+    # state, not world-claims, so it carries NO citation (IDENTITY_PREFIX → the validator full-skips it).
+    # Confirmed first, then probable; both may be present. No ``identity`` field ⇒ unchanged behaviour.
+    ident = r.get("identity")
+    if ident:
+        name = _name(ctx, r["node_id"])
+        if ident.get("confirmed_merge_of"):
+            n = ident["confirmed_merge_of"]
+            evidence = ident.get("merge_evidence") or []
+            corrob = f" (corroborated by {', '.join(evidence)})" if evidence else ""
+            built.sentences.append(
+                _sentence(f"{IDENTITY_PREFIX} {name} is a confirmed merge of {n} mentions{corrob}.", [])
+            )
+        probable = ident.get("probable_links") or []
+        if probable:
+            siblings = sorted({_name(ctx, p["node_id"]) for p in probable})
+            built.sentences.append(
+                _sentence(
+                    f"{IDENTITY_PREFIX} {name} has an unconfirmed (probable) same-as link to "
+                    f"{', '.join(siblings)} — treated as possibly, not confirmed, the same entity; "
+                    f"a finding must not rest on their being one.",
+                    [],
+                )
+            )
     return built
 
 
