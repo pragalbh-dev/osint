@@ -1,5 +1,10 @@
 # PR #63 — design-note change proposal
 
+> **⚠ SUPERSEDED by `PR63-design-note-changes.md`.** This proposal was written in the wrong register —
+> it audits firing counts, keeps a dormancy register, and hedges capability sentence by sentence. A design
+> note conveys design *choices* and the non-obvious *why*, not measurements or our own config defects.
+> Kept only for the prose in EDIT 2 and EDIT 7, which the replacement draws on.
+
 > **⚠ READ `PR63-VERIFICATION-CORRECTIONS.md` FIRST.** Two adversarial verifiers re-measured every
 > claim in this document against the code at `d60e5db` and found 25 issues — 3 fatal, 7 high. That file
 > **overrides this one** wherever they disagree. Do not quote a number or a live/dormant label from here
